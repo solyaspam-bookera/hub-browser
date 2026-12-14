@@ -12,13 +12,18 @@
 (function () {
   'use strict';
   var W = window, D = document;
+  if (!D.currentScript) W.__hubbInjected = true;   // put here by TizenBrew, not by a page's own <script>
   if (W.__hubb) return;
   W.__hubb = true;
 
   var TOP = W === W.top;
-  var START_BASE = 'https://html.duckduckgo.com/html/';
-  var START = START_BASE + '#hubstart';
-  var SEARCH = START_BASE + '?q=';
+  var MODULE = 'gh/solyaspam-bookera/hub-browser@main';
+  var START = 'http://127.0.0.1:8081/module/' + encodeURIComponent(MODULE) + '/start.html';
+  var SEARCH = 'https://html.duckduckgo.com/html/?q=';
+  function isStart() {
+    return location.host === '127.0.0.1:8081' && /\/start\.html$/.test(location.pathname) ||
+      location.hostname === 'html.duckduckgo.com' && /hubstart/.test(location.hash);   // the old address
+  }
   var K = {left: 37, up: 38, right: 39, down: 40, ok: 13, back: 10009, esc: 27, bksp: 8,
     chUp: 427, chDown: 428, imeDone: 65376, imeCancel: 65385, pgUp: 33, pgDown: 34, play: 415, pause: 19, playPause: 10252, ff: 417, rw: 412,
     red: 403, green: 404, yellow: 405, blue: 406};
@@ -161,13 +166,26 @@
     'animation-iteration-count:1 !important;transition-duration:0s !important;transition-delay:0s !important;' +
     'scroll-behavior:auto !important;text-shadow:none !important;}' +
     '*:not(video):not(img){box-shadow:none !important;-webkit-backdrop-filter:none !important;backdrop-filter:none !important;}';
-  var style = D.createElement('style');
-  function paintStyle() { style.textContent = COSMETIC + (prefs.lite ? LITE : ''); }
+  function sheet(css) {
+    try { var sh = new CSSStyleSheet(); sh.replaceSync(css); return sh; } catch (e) { return null; }
+  }
+  function adopt(target, sh) {
+    try { target.adoptedStyleSheets = target.adoptedStyleSheets.concat([sh]); return true; } catch (e) { return false; }
+  }
+  var pageSheet = sheet(''), style = null;
+  function paintStyle() {
+    var css = COSMETIC + (prefs.lite ? LITE : '');
+    if (pageSheet) pageSheet.replaceSync(css); else style.textContent = css;
+  }
+  if (!pageSheet || !adopt(D, pageSheet)) {
+    pageSheet = null;
+    style = D.createElement('style');
+    (function addStyle() {
+      var root = D.head || D.documentElement;
+      if (root) root.appendChild(style); else setTimeout(addStyle, 0);
+    })();
+  }
   paintStyle();
-  (function addStyle() {
-    var root = D.head || D.documentElement;
-    if (root) root.appendChild(style); else setTimeout(addStyle, 0);
-  })();
 
   // invisible layers stretched over the page to catch the first click and open an ad
   function sweep() {
@@ -389,7 +407,9 @@
     '.t .nm{margin-top:14px;font-size:22px;font-weight:600;color:#8e8e93;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
     '.t.f .art{transform:scale(1.1);border:2.5px solid #f5f5f7}' +
     '.t.f .nm{color:#f5f5f7}' +
-    '.start .hint{position:absolute;left:184px;bottom:56px;font-size:21px;font-weight:600;color:#6e6e73}';
+    '.start .hint{position:absolute;left:184px;bottom:56px;font-size:21px;font-weight:600;color:#6e6e73}' +
+    '.start .status{position:absolute;right:184px;top:100px;font-size:22px;font-weight:600;color:#6e6e73}' +
+    '.start .status.ok{color:#a8d5b0}.start .status.bad{color:#f0b38a}';
 
   var ICON = {
     back: '<path d="M15 5l-7 7 7 7"/>', fwd: '<path d="M9 5l7 7-7 7"/>',
@@ -413,10 +433,11 @@
   function build() {
     if (host || !D.body) return;
     host = D.createElement('hubb-ui');
-    setAttr.call(host, 'style', 'position:fixed;left:0;top:0;width:0;height:0;z-index:2147483647;pointer-events:none');
+    host.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;z-index:2147483647;pointer-events:none';
     D.documentElement.appendChild(host);
     shadow = host.attachShadow ? host.attachShadow({mode: 'closed'}) : host;
-    mk('style', '', shadow).textContent = CSS;
+    var uiSheet = sheet(CSS);
+    if (!uiSheet || !adopt(shadow, uiSheet)) mk('style', '', shadow).textContent = CSS;
     ring = mk('div', 'ring', shadow);
     noteEl = mk('div', 'note', shadow);
     if (TOP) buildBar();
@@ -533,7 +554,7 @@
   }
   function addFavourite() {
     var fav = {u: location.href, t: (D.title || location.hostname).slice(0, 60)};
-    location.href = START + '&add=' + encodeURIComponent(JSON.stringify(fav));
+    location.href = START + '#add=' + encodeURIComponent(JSON.stringify(fav));
   }
 
   // ---------- start page ----------
@@ -581,6 +602,13 @@
       t._fav = f;
       startItems.push(t);
     });
+    var status = mk('div', 'status', startEl);
+    function showStatus(final) {
+      if (W.__hubbInjected) { status.className = 'status ok'; status.textContent = '✓ Блокування реклами працює на всіх сайтах'; }
+      else if (final) { status.className = 'status bad'; status.textContent = '⚠ TizenBrew не підключив Hub Browser до сайтів: на інших сайтах реклама не блокуватиметься'; }
+    }
+    setTimeout(function () { showStatus(false); }, 3000);
+    setTimeout(function () { showStatus(true); }, 12000);
     mk('div', 'hint', startEl).textContent = 'OK — відкрити · Жовта — прибрати з улюблених · на будь-якому сайті: ▲ угорі сторінки або Червона — меню, канали ± — гортати';
     startOn = true;
     focusStart(0);
@@ -676,7 +704,7 @@
   // =====================================================================================================
   function ready() {
     build();
-    if (TOP && location.hostname === 'html.duckduckgo.com' && /hubstart/.test(location.hash)) buildStart();
+    if (TOP && isStart()) buildStart();
     sweep();
     setTimeout(sweep, 1500);
     setTimeout(sweep, 4000);
