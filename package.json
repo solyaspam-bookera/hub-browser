@@ -1,16 +1,23 @@
 {
   "name": "hub-browser",
   "appName": "Hub Browser",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "A light, ad-free browser for Samsung TVs, steered with the remote. A TizenBrew module.",
   "packageType": "mods",
   "websiteURL": "https://html.duckduckgo.com/html/#hubstart",
   "main": "dist/userScript.js",
-  "evaluateScriptOnDocumentStart": true,
   "keys": [
-    "ChannelUp", "ChannelDown",
-    "MediaPlayPause", "MediaPlay", "MediaPause", "MediaFastForward", "MediaRewind",
-    "ColorF0Red", "ColorF1Green", "ColorF2Yellow", "ColorF3Blue"
+    "ChannelUp",
+    "ChannelDown",
+    "MediaPlayPause",
+    "MediaPlay",
+    "MediaPause",
+    "MediaFastForward",
+    "MediaRewind",
+    "ColorF0Red",
+    "ColorF1Green",
+    "ColorF2Yellow",
+    "ColorF3Blue"
   ],
   "license": "MIT"
 }
