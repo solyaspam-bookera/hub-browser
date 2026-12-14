@@ -27,6 +27,7 @@
   var K = {left: 37, up: 38, right: 39, down: 40, ok: 13, back: 10009, esc: 27, bksp: 8,
     chUp: 427, chDown: 428, imeDone: 65376, imeCancel: 65385, pgUp: 33, pgDown: 34, play: 415, pause: 19, playPause: 10252, ff: 417, rw: 412,
     red: 403, green: 404, yellow: 405, blue: 406};
+  function mix(a, b) { var o = {}, k; for (k in a) o[k] = a[k]; for (k in b) o[k] = b[k]; return o; }
   var stats = W.__hubbStats = {blocked: 0, removed: 0};
 
   // ---------- preferences that travel from site to site (window.name survives navigation) ----------
@@ -144,8 +145,9 @@
       if (n.href && blocked(n.href, true)) { if (n.parentNode) n.parentNode.removeChild(n); stats.blocked++; }
       return;
     }
+    if (t === 'META') { fixViewport(n); return; }
     if (n.firstElementChild && n.querySelectorAll) {
-      var inner = n.querySelectorAll('script[src], iframe, img, link[href]');
+      var inner = n.querySelectorAll('script[src], iframe, img, link[href], meta[name]');
       for (var i = 0; i < inner.length; i++) vet(inner[i]);
     }
   }
@@ -155,6 +157,12 @@
       for (var j = 0; j < a.length; j++) vet(a[j]);
     }
   }).observe(D, {childList: true, subtree: true});
+
+  // a site that asks for a phone-sized layout (width=device-width and the like) is shown at the TV's own 1920 px
+  function fixViewport(m) {
+    if (!/^viewport$/i.test(m.getAttribute('name') || '')) return;
+    if (m.getAttribute('content') !== 'width=1920') setAttr.call(m, 'content', 'width=1920');
+  }
 
   // ad boxes that come from the site itself, and the light mode
   var COSMETIC = 'ins.adsbygoogle, [id^="google_ads"], [id^="div-gpt-ad"], [id*="taboola"], [class*="taboola"], ' +
@@ -213,9 +221,31 @@
     '[role="tab"], [role="menuitem"], [onclick], [tabindex]:not([tabindex="-1"]), video, iframe, summary, label[for]';
 
   function vh() { return W.innerHeight; }
+
+  // zoom of the page, kept per site. Old Chromium reports boxes inside a zoomed body unscaled: zk turns them into
+  // screen pixels (it is 1 where the browser already does that).
+  var ZOOMS = [100, 80, 67, 125], zoom = 100, zk = 1;
+  function loadZoom() { try { zoom = parseInt(localStorage.getItem('hubb.zoom'), 10) || 100; } catch (e) { zoom = 100; } }
+  function applyZoom() {
+    if (!D.body) return;
+    D.body.style.zoom = zoom === 100 ? '' : String(zoom / 100);
+    zk = 1;
+    if (zoom === 100) return;
+    var probe = D.createElement('div');
+    probe.style.cssText = 'position:absolute;left:0;top:0;width:1000px;height:1px;visibility:hidden;pointer-events:none';
+    D.body.appendChild(probe);
+    var w = probe.getBoundingClientRect().width;
+    D.body.removeChild(probe);
+    if (w > 0) zk = (1000 * zoom / 100) / w;
+  }
+  function rectOf(el) {
+    var r = el.getBoundingClientRect();
+    if (zk === 1 || !D.body || !D.body.contains(el)) return r;
+    return {left: r.left * zk, right: r.right * zk, top: r.top * zk, bottom: r.bottom * zk, width: r.width * zk, height: r.height * zk};
+  }
   function usable(el) {
     if (!el || el === host || (host && host.contains(el))) return null;
-    var r = el.getBoundingClientRect();
+    var r = rectOf(el);
     if (r.width < 8 || r.height < 8) return null;
     if (el.tagName === 'IFRAME' && (r.width < 220 || r.height < 120)) return null;   // only frames big enough to be players
     if (r.bottom < -vh() || r.top > vh() * 2 || r.right < 0 || r.left > W.innerWidth) return null;
@@ -257,7 +287,7 @@
     cur = el;
     if (!el) { placeRing(null); return; }
     if (scroll) {
-      var r = el.getBoundingClientRect();
+      var r = rectOf(el);
       if (r.top < 70 || r.bottom > vh() - 70) { try { el.scrollIntoView({block: 'center', inline: 'nearest'}); } catch (e) { el.scrollIntoView(); } }
     }
     placeRing(el);
@@ -274,14 +304,14 @@
   }
   function step(dir) {
     if (!cur || !D.contains(cur) || !usable(cur)) { setCur(firstInView(), false); if (cur) return; }
-    var from = cur ? cur.getBoundingClientRect() : {left: 0, right: 0, top: 0, bottom: 0};
+    var from = cur ? rectOf(cur) : {left: 0, right: 0, top: 0, bottom: 0};
     var next = pick(dir, from, candidates());
     if (next && (next.r.top > -vh() * 0.6 && next.r.bottom < vh() * 1.6)) { setCur(next.el, true); return; }
     // nothing close that way: scroll instead, then keep a target on screen
     if (dir === K.up && TOP && W.scrollY < 4 && !next) { openBar(); return; }
     if (dir === K.down || dir === K.up) {
       W.scrollBy(0, (dir === K.down ? 1 : -1) * vh() * 0.6);
-      var r = cur && cur.getBoundingClientRect();
+      var r = cur && rectOf(cur);
       if (!r || r.bottom < 0 || r.top > vh()) setCur(firstInView(), false); else placeRing(cur);
     }
   }
@@ -296,9 +326,9 @@
       placeRing(el);
       return;
     }
-    if (t === 'VIDEO') { toggle(el); return; }
-    if (t === 'IFRAME') { enter(el); return; }
-    var r = el.getBoundingClientRect(), x = r.left + Math.min(r.width / 2, 40), y = r.top + r.height / 2;
+    if (t === 'VIDEO') { toggle(el); note('Кнопки плеєра — Синя кнопка вмикає курсор'); return; }
+    if (t === 'IFRAME') { var fr = rectOf(el); cursorAuto = true; cursorStart(fr.left + fr.width / 2, fr.top + fr.height / 2); return; }
+    var r = rectOf(el), x = r.left + Math.min(r.width / 2, 40), y = r.top + r.height / 2;
     ['mousedown', 'mouseup'].forEach(function (type) {
       try { el.dispatchEvent(new MouseEvent(type, {bubbles: true, cancelable: true, view: W, clientX: x, clientY: y, button: 0})); } catch (e) {}
     });
@@ -338,6 +368,206 @@
     for (var i = 0; i < f.length; i++) { try { f[i].contentWindow.postMessage(msg, '*'); } catch (e) {} }
   }
 
+  // =====================================================================================================
+  // The cursor: for players and anything else the arrows can't reach. Arrows move it (faster while held), OK clicks.
+  // Over a frame (most players live in one) the frame's own copy of this script takes the cursor and the keys,
+  // and hands them back when the cursor leaves it, so clicks inside players are real clicks in their own page.
+  // =====================================================================================================
+  var cursorOn = false, cursorAuto = false, cx = 0, cy = 0, cursorEl = null, overEl = null;
+  var held = {dir: 0, t: 0, v: 0}, delegated = null, handoff = null, deaf = [];
+  W.__hubbCursor = function () { return {on: cursorOn, x: cx, y: cy, delegated: !!delegated}; };
+  function drawCursor() {
+    if (!cursorEl) return;
+    cursorEl.style.transform = 'translate(' + Math.round(cx) + 'px,' + Math.round(cy) + 'px)';
+    cursorEl.className = cursorOn ? 'cursor on' : 'cursor';
+  }
+  function cursorStart(x, y, quiet) {
+    cursorOn = true;
+    delegated = null;
+    cx = Math.max(0, Math.min(W.innerWidth - 2, x));
+    cy = Math.max(0, Math.min(vh() - 2, y));
+    placeRing(null);
+    drawCursor();
+    hover();
+    if (!quiet) note('Курсор: стрілки — рухати · OK — натиснути · Синя — вимкнути');
+  }
+  function cursorStop() {
+    cursorOn = false;
+    drawCursor();
+    if (overEl) { fire(overEl, 'mouseout'); overEl = null; }
+  }
+  function fire(el, type, buttons) {
+    var o = {bubbles: !/(enter|leave)$/.test(type), cancelable: true, view: W, clientX: cx, clientY: cy,
+      screenX: cx, screenY: cy, button: 0, buttons: buttons || 0};
+    try {
+      el.dispatchEvent(/^pointer/.test(type) && W.PointerEvent ?
+        new PointerEvent(type, mix(o, {pointerId: 1, pointerType: 'mouse', isPrimary: true})) : new MouseEvent(type, o));
+    } catch (e) {}
+  }
+  function pointTarget() {
+    var el = D.elementFromPoint(cx, cy);
+    return el && el !== host ? el : null;
+  }
+  function chain(el) { var a = []; for (; el && el.nodeType === 1; el = el.parentNode) a.push(el); return a; }
+  function isFrame(el) { return el && (el.tagName === 'IFRAME' || el.tagName === 'FRAME'); }
+  // hovering, so players show their controls
+  function hover() {
+    var el = pointTarget();
+    if (!el) return;
+    if (el !== overEl) {
+      var from = chain(overEl), to = chain(el);
+      if (overEl) { fire(overEl, 'pointerout'); fire(overEl, 'mouseout'); }
+      from.forEach(function (e) { if (to.indexOf(e) < 0) { fire(e, 'pointerleave'); fire(e, 'mouseleave'); } });
+      fire(el, 'pointerover'); fire(el, 'mouseover');
+      to.reverse().forEach(function (e) { if (from.indexOf(e) < 0) { fire(e, 'pointerenter'); fire(e, 'mouseenter'); } });
+      overEl = el;
+    }
+    fire(el, 'pointermove'); fire(el, 'mousemove');
+    if (isFrame(el) && deaf.indexOf(el) < 0) offerFrame(el);
+  }
+  function cursorMove(dir) {
+    var now = Date.now();
+    held.v = held.dir === dir && now - held.t < 260 ? Math.min(held.v + 8, 64) : 16;
+    held.dir = dir; held.t = now;
+    var nx = cx + (dir === K.right ? held.v : dir === K.left ? -held.v : 0);
+    var ny = cy + (dir === K.down ? held.v : dir === K.up ? -held.v : 0);
+    var w = W.innerWidth, h = vh();
+    if (!TOP && (nx < 0 || ny < 0 || nx >= w || ny >= h)) {   // leaving this frame: the page around it takes over
+      cursorStop();
+      W.parent.postMessage({hubb: 'cur-out', x: nx, y: ny}, '*');
+      return;
+    }
+    if (ny < 4 && dir === K.up) {
+      if (W.scrollY > 0) W.scrollBy(0, -held.v * 3);
+      else if (TOP && cy < 4) { openBar(); return; }
+    }
+    if (ny > h - 4 && dir === K.down) W.scrollBy(0, held.v * 3);
+    cx = Math.max(0, Math.min(w - 2, nx));
+    cy = Math.max(0, Math.min(h - 2, ny));
+    drawCursor();
+    hover();
+  }
+  function cursorClick() {
+    var el = pointTarget();
+    if (cursorEl) { cursorEl.className = 'cursor on down'; setTimeout(drawCursor, 150); }
+    if (!el) return;
+    if (isFrame(el)) {
+      if (deaf.indexOf(el) >= 0) note('Цей плеєр не пускає курсор — керуйте кнопками ⏯ ⏪ ⏩ і Зеленою');
+      else offerFrame(el);
+      return;
+    }
+    var t = el.tagName;
+    var field = (t === 'INPUT' && !/^(checkbox|radio|submit|button|reset|image|file|range|color)$/i.test(el.type || '')) ||
+      t === 'TEXTAREA' || el.isContentEditable;
+    fire(el, 'pointerdown', 1); fire(el, 'mousedown', 1);
+    if (field) { typing = true; try { el.focus(); } catch (e) {} }
+    fire(el, 'pointerup'); fire(el, 'mouseup');
+    if (t === 'VIDEO' && el.controls) toggle(el); else if (!field) fire(el, 'click');
+  }
+  // where a frame's content starts on screen, and how many screen pixels one of its pixels is
+  function frameGeom(f) {
+    var r = rectOf(f), s = f.offsetWidth ? r.width / f.offsetWidth : 1;
+    return {left: r.left + f.clientLeft * s, top: r.top + f.clientTop * s, s: s};
+  }
+  function offerFrame(f) {
+    if (handoff && handoff.frame === f) return;
+    if (handoff) clearTimeout(handoff.timer);
+    var g = frameGeom(f);
+    // no answer: nothing of ours runs in that frame, so the cursor just passes over it
+    handoff = {frame: f, timer: setTimeout(function () { if (handoff && handoff.frame === f) { deaf.push(f); handoff = null; } }, 700)};
+    try { f.contentWindow.postMessage({hubb: 'cur-in', x: (cx - g.left) / g.s, y: (cy - g.top) / g.s}, '*'); } catch (e) {}
+  }
+  function frameOf(win) {
+    var fs = D.querySelectorAll('iframe, frame');
+    for (var i = 0; i < fs.length; i++) if (fs[i].contentWindow === win) return fs[i];
+    return null;
+  }
+  function takeFocusBack(f) {
+    try { if (f && f.blur) f.blur(); } catch (e) {}
+    try { if (D.activeElement && isFrame(D.activeElement)) D.activeElement.blur(); W.focus(); } catch (e) {}
+  }
+  // Back or Blue while the cursor is on: what the top page does
+  function cursorOff(where) {
+    cursorStop();
+    cursorAuto = false;
+    if (prefs.cursor) { prefs.cursor = false; savePrefs(); }
+    note('Курсор вимкнено · Синя — увімкнути знову');
+    setCur(where || firstInView(), false);
+  }
+  function cursorBack(where) {
+    if (D.fullscreenElement || D.webkitFullscreenElement) { media('full'); return; }
+    if (cursorAuto) cursorOff(where);
+    else goBack();
+  }
+  function frameMessage(ev, m) {
+    if (m.hubb === 'cur-in' && ev.source === W.parent) {
+      if (!D.body) return;
+      W.parent.postMessage({hubb: 'cur-ack'}, '*');
+      cursorStart(m.x, m.y, true);
+      return true;
+    }
+    if (m.hubb === 'cur-cancel' && ev.source === W.parent) { cursorStop(); return true; }
+    if (m.hubb === 'cur-ack' && handoff && ev.source === handoff.frame.contentWindow) {
+      var f = handoff.frame;
+      clearTimeout(handoff.timer);
+      handoff = null;
+      if (!cursorOn || pointTarget() !== f) { try { f.contentWindow.postMessage({hubb: 'cur-cancel'}, '*'); } catch (e) {} return true; }
+      cursorOn = false;
+      drawCursor();
+      delegated = f;
+      try { f.focus(); f.contentWindow.focus(); } catch (e) {}
+      return true;
+    }
+    if (m.hubb === 'cur-out') {
+      var fr = frameOf(ev.source);
+      if (!fr) return true;
+      var g = frameGeom(fr), x = g.left + m.x * g.s, y = g.top + m.y * g.s;
+      delegated = null;
+      takeFocusBack(fr);
+      if ((m.stop || m.back) && !TOP) {   // a frame inside a frame: passed on to the top
+        W.parent.postMessage({hubb: 'cur-out', x: x, y: y, stop: m.stop, back: m.back}, '*');
+        return true;
+      }
+      if (m.stop) { cx = x; cy = y; cursorOff(fr); return true; }
+      if (m.back) { cx = x; cy = y; cursorOn = true; cursorBack(fr); if (cursorOn) { drawCursor(); } return true; }
+      cursorStart(x, y, true);
+      return true;
+    }
+    if (m.hubb === 'cur-stop') {   // the top turned the cursor off while a frame had it
+      cursorStop();
+      if (delegated) { try { delegated.contentWindow.postMessage({hubb: 'cur-stop'}, '*'); } catch (e) {} delegated = null; }
+      return true;
+    }
+    if (m.hubb === 'bar' && TOP) {
+      takeFocusBack(delegated);
+      delegated = null;
+      openBar();
+      return true;
+    }
+  }
+  function blueKey() {
+    if (!TOP) {   // a frame with the cursor: the top decides
+      cursorStop();
+      W.parent.postMessage({hubb: 'cur-out', x: cx, y: cy, stop: true}, '*');
+      return;
+    }
+    if (startOn) return;
+    if (cursorOn) { var el = pointTarget(); cursorOff(el && !isFrame(el) ? null : el); return; }
+    if (delegated) {
+      try { delegated.contentWindow.postMessage({hubb: 'cur-stop'}, '*'); } catch (e) {}
+      var f = delegated;
+      delegated = null;
+      takeFocusBack(f);
+      cursorOff(f);
+      return;
+    }
+    prefs.cursor = true;
+    savePrefs();
+    cursorAuto = false;
+    var r = cur && D.contains(cur) ? rectOf(cur) : null;
+    cursorStart(r ? r.left + r.width / 2 : W.innerWidth / 2, r ? r.top + r.height / 2 : vh() / 2);
+  }
+
   // frames (most video players live in one): OK on it steps inside, Back steps out
   function enter(frame) {
     inFrame = frame;
@@ -355,6 +585,7 @@
   W.addEventListener('message', function (ev) {
     var m = ev.data;
     if (!m || typeof m !== 'object' || !m.hubb) return;
+    if (frameMessage(ev, m)) return;
     if (m.hubb === 'leave' && TOP) leaveFrame();
     else if (m.hubb === 'scroll' && TOP) W.scrollBy(0, m.dir * vh() * 0.85);
     else if (m.hubb === 'media') media(m.cmd);
@@ -370,6 +601,10 @@
     'border:3px solid #f5f5f7;box-shadow:0 0 0 3px rgba(0,0,0,.55),0 0 22px rgba(245,245,247,.35);' +
     'transition:transform .14s cubic-bezier(.2,.8,.2,1),width .14s,height .14s,opacity .14s;opacity:0}' +
     '.ring.on{opacity:1}' +
+    '.ring{z-index:3}.cursor{z-index:4}.start{z-index:1}.note{z-index:6}.bar{z-index:7}.addr{z-index:8}' +
+    '.cursor{position:fixed;left:0;top:0;width:44px;height:44px;margin:-5px 0 0 -9px;pointer-events:none;opacity:0;transition:opacity .15s}' +
+    '.cursor.on{opacity:1}.cursor svg{width:44px;height:44px;transition:transform .12s;transform-origin:20% 10%}' +
+    '.cursor.down svg{transform:scale(.8)}' +
     '.note{position:fixed;left:50%;bottom:48px;max-width:1500px;transform:translate(-50%,24px);padding:0 34px;height:72px;line-height:72px;' +
     'border-radius:36px;background:rgba(28,28,32,.94);border:1.5px solid rgba(255,255,255,.14);color:#f5f5f7;font-size:24px;' +
     'font-weight:600;white-space:nowrap;opacity:0;transition:opacity .2s,transform .26s cubic-bezier(.2,.8,.2,1)}' +
@@ -382,11 +617,11 @@
     'position:relative;padding:0 22px;line-height:68px;font-size:22px;font-weight:600;transition:transform .16s}' +
     '.b svg{width:30px;height:30px;position:absolute;left:19px;top:19px}' +
     '.b.icon{width:68px;padding:0}' +
-    '.b.wide{padding-left:62px;min-width:560px;max-width:680px;overflow:hidden;text-overflow:ellipsis;color:#a1a1a6;background:rgba(255,255,255,.07)}' +
+    '.b.wide{padding-left:62px;min-width:440px;max-width:520px;overflow:hidden;text-overflow:ellipsis;color:#a1a1a6;background:rgba(255,255,255,.07)}' +
     '.b.txt{padding-left:60px}' +
     '.b.f{background:#f5f5f7;color:#1c1c20;transform:scale(1.06)}' +
     '.b.on{color:#f5f5f7}' +
-    '.addr{position:fixed;left:50%;top:40%;width:1200px;margin-left:-600px;height:96px;border-radius:48px;border:2.5px solid #f5f5f7;' +
+    '.addr{position:fixed;left:184px;top:150px;width:1552px;height:104px;border-radius:52px;border:2.5px solid #f5f5f7;' +
     'background:#1c1c20;color:#f5f5f7;font-size:34px;font-weight:600;padding:0 44px;outline:none;display:none}' +
     '.addr.on{display:block}' +
     '.start{position:fixed;left:0;top:0;width:100vw;height:100vh;background:#0d0d10;color:#f5f5f7;overflow:hidden}' +
@@ -417,6 +652,8 @@
     search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5l4.5 4.5"/>',
     star: '<path d="M12 3.8l2.5 5.2 5.6.7-4.1 3.9 1 5.6-5-2.7-5 2.7 1-5.6-4.1-3.9 5.6-.7z"/>',
     bolt: '<path d="M13 3L5.5 13.2H11L10 21l7.5-10.2H12z"/>',
+    zoom: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5l4.5 4.5M10.5 7.8v5.4M7.8 10.5h5.4"/>',
+    pointer: '<path d="M6 3.5l11.5 7-5.1 1.4 3.1 5.5-2.3 1.3-3.1-5.5-3.9 3.6z"/>',
     home: '<path d="M4 10.4L12 4.2l8 6.2v8.6a1.5 1.5 0 0 1-1.5 1.5H15v-4.9a1.1 1.1 0 0 0-1.1-1.1h-3.8A1.1 1.1 0 0 0 9 15.6v4.9H5.5A1.5 1.5 0 0 1 4 19z"/>'
   };
   function svg(name) {
@@ -439,6 +676,8 @@
     var uiSheet = sheet(CSS);
     if (!uiSheet || !adopt(shadow, uiSheet)) mk('style', '', shadow).textContent = CSS;
     ring = mk('div', 'ring', shadow);
+    cursorEl = mk('div', 'cursor', shadow, '<svg viewBox="0 0 24 24"><path d="M5 2.5l13.5 8.2-6 1.6 3.6 6.4-2.7 1.5-3.6-6.4-4.6 4.2z" ' +
+      'fill="#f5f5f7" stroke="#1c1c20" stroke-width="1.5" stroke-linejoin="round"/></svg>');
     noteEl = mk('div', 'note', shadow);
     if (TOP) buildBar();
     W.addEventListener('scroll', function () { if (cur) requestRing(); }, {passive: true});
@@ -449,8 +688,8 @@
   function requestRing() { if (!ringFrame) ringFrame = requestAnimationFrame(function () { ringFrame = 0; placeRing(cur); }); }
   function placeRing(el) {
     if (!ring) return;
-    if (!el || barOpen || startOn) { ring.className = 'ring'; return; }
-    var r = el.getBoundingClientRect(), pad = 6;
+    if (!el || barOpen || startOn || cursorOn) { ring.className = 'ring'; return; }
+    var r = rectOf(el), pad = 6;
     ring.style.transform = 'translate(' + Math.round(r.left - pad) + 'px,' + Math.round(r.top - pad) + 'px)';
     ring.style.width = Math.round(r.width + pad * 2) + 'px';
     ring.style.height = Math.round(r.height + pad * 2) + 'px';
@@ -471,7 +710,7 @@
   function buildBar() {
     bar = mk('div', 'bar', shadow);
     var defs = [['back', 'icon', 'Назад'], ['fwd', 'icon', 'Вперед'], ['reload', 'icon', 'Оновити'], ['search', 'wide', ''],
-      ['star', 'txt', 'В улюблені'], ['bolt', 'txt', ''], ['home', 'icon', 'Старт']];
+      ['star', 'txt', 'В улюблені'], ['bolt', 'txt', ''], ['zoom', 'txt', ''], ['pointer', 'txt', ''], ['home', 'icon', 'Старт']];
     barItems = defs.map(function (d) {
       var b = mk('div', 'b ' + d[1], bar, svg(d[0]) + (d[1] === 'icon' ? '' : '<span></span>'));
       if (d[1] === 'txt' && d[2]) b.querySelector('span').textContent = d[2];
@@ -491,6 +730,9 @@
     s.textContent = startOn ? 'Пошук або адреса сайту' : (D.title ? D.title + ' — ' : '') + location.hostname;
     barItems[5].querySelector('span').textContent = prefs.lite ? 'Легкий режим' : 'Повний режим';
     barItems[5].classList.toggle('on', prefs.lite);
+    barItems[6].querySelector('span').textContent = 'Масштаб ' + zoom + '%';
+    barItems[7].querySelector('span').textContent = prefs.cursor ? 'Курсор: увімк.' : 'Курсор';
+    barItems[7].classList.toggle('on', !!prefs.cursor);
   }
   function openBar() {
     if (!bar) return;
@@ -505,7 +747,7 @@
     barOpen = false;
     if (bar) bar.className = 'bar';
     barItems.forEach(function (b) { b.classList.remove('f'); });
-    if (startOn) focusStart(startAt); else placeRing(cur);
+    if (startOn) focusStart(startAt); else if (cursorOn) drawCursor(); else placeRing(cur);
   }
   function focusBar(i) {
     barAt = Math.max(0, Math.min(barItems.length - 1, i));
@@ -525,6 +767,14 @@
       refreshBar();
       note(prefs.lite ? 'Легкий режим: анімації, тіні й шрифти сайтів вимкнено' : 'Повний режим: сайти як є');
     }
+    else if (a === 'zoom') {
+      zoom = ZOOMS[(ZOOMS.indexOf(zoom) + 1) % ZOOMS.length];
+      try { localStorage.setItem('hubb.zoom', String(zoom)); } catch (e) {}
+      applyZoom();
+      refreshBar();
+      note('Масштаб цього сайту: ' + zoom + '%');
+    }
+    else if (a === 'pointer') { closeBar(); blueKey(); }
     else if (a === 'home') { closeBar(); location.href = START; }
   }
   function openAddr(value) {
@@ -670,7 +920,8 @@
     else if (k === K.ff) media('ff');
     else if (k === K.rw) media('rw');
     else if (k === K.green) media('full');
-    else if (k === K.red) { if (TOP) { if (barOpen) closeBar(); else openBar(); } }
+    else if (k === K.red) { if (TOP) { if (barOpen) closeBar(); else openBar(); } else { cursorStop(); W.top.postMessage({hubb: 'bar'}, '*'); } }
+    else if (k === K.blue) blueKey();
     else if (k === K.yellow) { if (startOn) removeFav(); else handled = false; }
     else if (barOpen) {
       if (k === K.left) focusBar(barAt - 1);
@@ -686,6 +937,21 @@
         catch (e) { if (history.length > 1) history.back(); else note('Щоб повернутися в Hub, натисніть Home'); }
       }
       else handled = false;
+    }
+    else if (cursorOn) {
+      if (k === K.left || k === K.right || k === K.up || k === K.down) cursorMove(k);
+      else if (k === K.ok) cursorClick();
+      else if (k === K.back || k === K.esc || k === K.bksp) {
+        if (TOP) cursorBack(null);
+        else if (D.fullscreenElement || D.webkitFullscreenElement) media('full');
+        else { cursorStop(); W.parent.postMessage({hubb: 'cur-out', x: cx, y: cy, back: true}, '*'); }
+      }
+      else handled = false;
+    }
+    else if (delegated && (k === K.left || k === K.right || k === K.up || k === K.down || k === K.ok)) {
+      // the frame that had the cursor lost the keys (it reloaded, say): the cursor comes back here
+      try { delegated.contentWindow.postMessage({hubb: 'cur-stop'}, '*'); } catch (e) {}
+      cursorStart(cx, cy, true);
     }
     else if (cur && cur.tagName === 'VIDEO' && (k === K.left || k === K.right)) seek(cur, k === K.right ? 10 : -10);
     else if (k === K.left || k === K.right || k === K.up || k === K.down) step(k);
@@ -704,7 +970,12 @@
   // =====================================================================================================
   function ready() {
     build();
+    var metas = D.querySelectorAll('meta[name]');
+    for (var i = 0; i < metas.length; i++) fixViewport(metas[i]);
+    loadZoom();
+    applyZoom();
     if (TOP && isStart()) buildStart();
+    else if (TOP && prefs.cursor) cursorStart(W.innerWidth / 2, vh() / 2, true);
     sweep();
     setTimeout(sweep, 1500);
     setTimeout(sweep, 4000);
