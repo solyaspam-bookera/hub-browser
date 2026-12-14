@@ -10,6 +10,6 @@ A light, ad-free browser for Samsung TVs (Tizen), steered with the remote. A [Ti
 - Up at the top of a page, or Red — toolbar: back, forward, reload, search or address, favourites, light mode, start page.
 - Start page with favourites (Yellow removes one).
 
-Add it in TizenBrew as `gh/<your GitHub login>/hub-browser`. TizenBrew mods need Developer mode's Host PC IP set to `127.0.0.1`.
+Add it in TizenBrew (Add GitHub Module) as `<your GitHub login>/hub-browser@main`. TizenBrew mods need Developer mode's Host PC IP set to `127.0.0.1`.
 
 MIT licence.
