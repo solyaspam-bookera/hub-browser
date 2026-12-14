@@ -1,7 +1,7 @@
 {
   "name": "hub-browser",
   "appName": "Hub Browser",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "A light, ad-free browser for Samsung TVs, steered with the remote. A TizenBrew module.",
   "packageType": "mods",
   "websiteURL": "http://127.0.0.1:8081/module/gh%2Fsolyaspam-bookera%2Fhub-browser%40main/start.html",
